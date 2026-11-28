@@ -3,10 +3,12 @@
 import { useState } from "react";
 import type { Ingredient, Recipe, Unit } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { IngredientPicker } from "./IngredientPicker";
 
 type Row = { ingredientId: string; quantity: string };
 
-const field = "w-full rounded-2xl border-2 border-azulejo bg-lino px-3 py-2 outline-none focus:border-salvia";
+const box = "rounded-2xl border-2 border-azulejo bg-lino px-3 py-2 outline-none placeholder:text-salvia-profunda focus:border-salvia";
+const field = `w-full ${box}`;
 const label = "block font-display font-bold text-salvia-profunda";
 
 /** Panel lateral para crear o editar una receta. */
@@ -38,7 +40,6 @@ export function RecipeEditor({
     ],
   );
   const [pool, setPool] = useState(ingredients);
-  const [newIng, setNewIng] = useState<{ name: string; unit: Unit } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -55,21 +56,20 @@ export function RecipeEditor({
     setRows(next);
   };
 
-  const createIngredient = async () => {
-    if (!newIng?.name.trim()) return;
+  const createIngredient = async (ingName: string, unit: Unit): Promise<Ingredient | null> => {
     setError(null);
     const res = await fetch("/api/ingredients", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: newIng.name, unit: newIng.unit }),
+      body: JSON.stringify({ name: ingName, unit }),
     });
-    const data = await res.json();
-    if (!res.ok) return setError(data.error ?? "No se pudo crear el insumo");
-    setPool([...pool, data]);
-    const empty = rows.findIndex((r) => !r.ingredientId);
-    if (empty >= 0) setRow(empty, { ingredientId: data.id });
-    else setRows([...rows, { ingredientId: data.id, quantity: "" }]);
-    setNewIng(null);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error ?? "No se pudo crear el insumo");
+      return null;
+    }
+    setPool((p) => [...p, data]);
+    return data as Ingredient;
   };
 
   const save = async () => {
@@ -129,7 +129,7 @@ export function RecipeEditor({
         <div className="flex-1 space-y-5 overflow-y-auto p-6">
           <div>
             <label className={label} htmlFor="r-name">Nombre</label>
-            <input id="r-name" className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Brownies" />
+            <input id="r-name" className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. Brownies" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -138,7 +138,7 @@ export function RecipeEditor({
             </div>
             <div>
               <label className={label} htmlFor="r-yunit">¿Qué sale?</label>
-              <input id="r-yunit" className={field} value={yieldUnit} onChange={(e) => setYieldUnit(e.target.value)} placeholder="galletas" />
+              <input id="r-yunit" className={field} value={yieldUnit} onChange={(e) => setYieldUnit(e.target.value)} placeholder="Ej. galletas" />
             </div>
             <div>
               <label className={label} htmlFor="r-temp">Horno (°C)</label>
@@ -150,7 +150,7 @@ export function RecipeEditor({
             </div>
             <div>
               <label className={label} htmlFor="r-cont">Se guarda en</label>
-              <input id="r-cont" className={field} value={container} onChange={(e) => setContainer(e.target.value)} placeholder="Tupper 1 L" />
+              <input id="r-cont" className={field} value={container} onChange={(e) => setContainer(e.target.value)} placeholder="Ej. Tupper 1 L" />
             </div>
             <div>
               <label className={label} htmlFor="r-upc">Piezas por recipiente</label>
@@ -159,7 +159,7 @@ export function RecipeEditor({
           </div>
           <div>
             <label className={label} htmlFor="r-cat">Categoría</label>
-            <input id="r-cat" className={field} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Galletas" />
+            <input id="r-cat" className={field} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Ej. Galletas" />
           </div>
 
           <div>
@@ -168,29 +168,23 @@ export function RecipeEditor({
               {rows.map((r, i) => (
                 <li key={i} className="flex items-center gap-2">
                   <span className="w-6 text-right font-display font-bold text-salvia-profunda">{i + 1}</span>
-                  <select
-                    className={`${field} flex-1`}
+                  <IngredientPicker
+                    pool={pool}
                     value={r.ingredientId}
-                    onChange={(e) => setRow(i, { ingredientId: e.target.value })}
-                    aria-label={`Insumo ${i + 1}`}
-                  >
-                    <option value="">Escoge…</option>
-                    {pool.map((ing) => (
-                      <option key={ing.id} value={ing.id}>
-                        {ing.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(id) => setRow(i, { ingredientId: id })}
+                    onCreate={createIngredient}
+                    label={`Insumo ${i + 1}`}
+                  />
                   <input
                     type="number"
                     min="0"
                     step="any"
-                    className={`${field} w-24`}
+                    className={`${box} w-24 shrink-0`}
                     value={r.quantity}
                     onChange={(e) => setRow(i, { quantity: e.target.value })}
                     aria-label={`Cantidad ${i + 1}`}
                   />
-                  <span className="w-8">{unitOf(r.ingredientId)}</span>
+                  <span className="w-8 shrink-0">{unitOf(r.ingredientId)}</span>
                   <div className="flex flex-col">
                     <button onClick={() => move(i, -1)} aria-label="Subir" className="leading-none">▲</button>
                     <button onClick={() => move(i, 1)} aria-label="Bajar" className="leading-none">▼</button>
@@ -208,39 +202,10 @@ export function RecipeEditor({
               >
                 + Ingrediente
               </button>
-              {!newIng && (
-                <button onClick={() => setNewIng({ name: "", unit: "g" })} className="rounded-full px-4 py-2 font-bold text-salvia-profunda">
-                  ¿No está? Crear insumo
-                </button>
-              )}
+              <span className="self-center text-base">
+                Escribe para buscar; si no existe, te deja crearlo.
+              </span>
             </div>
-            {newIng && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border-2 border-azulejo bg-white p-3">
-                <input
-                  className={`${field} flex-1`}
-                  placeholder="Nombre del insumo"
-                  value={newIng.name}
-                  onChange={(e) => setNewIng({ ...newIng, name: e.target.value })}
-                  aria-label="Nombre del insumo nuevo"
-                />
-                <select
-                  className={`${field} w-24`}
-                  value={newIng.unit}
-                  onChange={(e) => setNewIng({ ...newIng, unit: e.target.value as Unit })}
-                  aria-label="Unidad"
-                >
-                  <option value="g">g</option>
-                  <option value="ml">ml</option>
-                  <option value="pza">pza</option>
-                </select>
-                <button onClick={createIngredient} className="rounded-full bg-salvia-profunda px-4 py-2 font-bold text-lino">
-                  Crear
-                </button>
-                <button onClick={() => setNewIng(null)} className="px-2 font-bold">
-                  Cancelar
-                </button>
-              </div>
-            )}
           </div>
 
           <div>
