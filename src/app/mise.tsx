@@ -21,7 +21,7 @@ type Recognition = {
   interimResults: boolean;
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
   start(): void;
   stop(): void;
 };
@@ -45,6 +45,7 @@ export default function Mise() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState<"listening" | "thinking" | "talking" | null>(null);
   const [voiceOn, setVoiceOn] = useState(true);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [guide, setGuide] = useState<Guide | null>(null);
   const [doneFlash, setDoneFlash] = useState(false);
   const [weighing, setWeighing] = useState(false);
@@ -101,6 +102,7 @@ export default function Mise() {
       const next: Msg[] = [...messages, { role: "user", content }];
       setMessages(next);
       setInput("");
+      setVoiceError(null);
       setBusy("thinking");
       try {
         const res = await fetch("/api/chat", {
@@ -123,17 +125,35 @@ export default function Mise() {
 
   const listen = () => {
     if (busy === "listening") return recRef.current?.stop();
+    setVoiceError(null);
     const rec = makeRecognition();
-    if (!rec) return alert("Este navegador no tiene reconocimiento de voz. Usa Chrome.");
+    if (!rec) return setVoiceError(VOICE_ERRORS.unsupported);
+    let heard = false;
+    let failed = false;
     rec.lang = "es-MX";
     rec.interimResults = false;
-    rec.onresult = (e) => send(e.results[0][0].transcript);
-    rec.onend = () => setBusy((b) => (b === "listening" ? null : b));
-    rec.onerror = () => setBusy(null);
+    rec.onresult = (e) => {
+      heard = true;
+      send(e.results[0][0].transcript);
+    };
+    rec.onerror = (e) => {
+      failed = true;
+      setBusy(null);
+      setVoiceError(VOICE_ERRORS[e.error] ?? `Falló el micrófono (${e.error}). Escribe tu pregunta.`);
+    };
+    rec.onend = () => {
+      setBusy((b) => (b === "listening" ? null : b));
+      if (!heard && !failed) setVoiceError(VOICE_ERRORS["no-speech"]);
+    };
     recRef.current = rec;
     speechSynthesis.cancel();
     setBusy("listening");
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setBusy(null);
+      setVoiceError(VOICE_ERRORS.unsupported);
+    }
   };
 
   // ---------- modo guiado: un ingrediente a la vez contra la báscula ----------
@@ -313,6 +333,11 @@ export default function Mise() {
               </div>
             ))}
             {busy === "thinking" && <div className="text-salvia-profunda">Mise está pensando…</div>}
+            {voiceError && (
+              <div role="alert" className="rounded-2xl bg-madera px-4 py-3 font-bold">
+                ⚠ {voiceError}
+              </div>
+            )}
             <div ref={endRef} />
           </div>
           <form
@@ -368,6 +393,18 @@ const FACE_LABEL: Record<Face, string> = {
   talking: "Hablando…",
   weighing: "Pesando…",
   done: "✓ ¡Listo!",
+};
+
+const VOICE_ERRORS: Record<string, string> = {
+  unsupported: "Este navegador no reconoce voz. Abre Mise en Google Chrome o Safari, o escribe tu pregunta.",
+  network:
+    "El reconocimiento de voz de este navegador no funciona (pasa en Arc, Brave, Dia y otros). Abre Mise en Google Chrome o Safari.",
+  "not-allowed": "Mise no tiene permiso del micrófono. Dale permiso en el candado de la barra de direcciones.",
+  "service-not-allowed": "Este navegador bloquea el reconocimiento de voz. Abre Mise en Google Chrome o Safari.",
+  "audio-capture": "No encuentro micrófono. Revisa que esté conectado.",
+  "no-speech": "No te escuché. Pícale a Hablar y di tu pregunta en voz alta.",
+  aborted: "Se canceló la escucha. Inténtalo otra vez.",
+  "language-not-supported": "Este navegador no reconoce español. Abre Mise en Google Chrome.",
 };
 
 const EXAMPLES = [
