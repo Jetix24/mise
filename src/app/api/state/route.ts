@@ -13,6 +13,16 @@ export async function GET(req: Request) {
     mode: store.mode,
     reading,
     ingredients,
-    recipes: recipes.map((r) => ({ id: r.id, name: r.name, ovenC: r.ovenC, ovenMin: r.ovenMin })),
+    recipes: recipes.map((r) => ({
+      id: r.id,
+      name: r.name,
+      ovenC: r.ovenC,
+      ovenMin: r.ovenMin,
+      ingredients: r.ingredients.map((i) => ({
+        id: i.id,
+        name: ingredients.find((x) => x.id === i.id)?.name ?? i.id,
+        grams: i.grams,
+      })),
+    })),
   });
 }

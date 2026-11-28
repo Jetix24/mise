@@ -1,17 +1,46 @@
 @import "tailwindcss";
 
+/* Paleta del manual de marca de Mise */
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --animate-blink: blink 4s infinite;
+  --color-salvia-profunda: #4f6b5e;
+  --color-salvia: #8faa9c;
+  --color-madera: #c9a77c;
+  --color-madera-oscura: #8a6a44;
+  --color-azulejo: #e3e8e5;
+  --color-lino: #f7f5f0;
+  --color-grafito: #2c3330;
+  --font-display: var(--font-baloo);
+  --font-sans: var(--font-nunito);
+}
+
+html {
+  font-size: 18px; /* tamaño mínimo de texto en pantalla */
+}
+
+body {
+  color: var(--color-grafito);
+  background-color: var(--color-lino);
+  /* Patrón de azulejo */
+  background-image:
+    linear-gradient(var(--color-azulejo) 2px, transparent 2px),
+    linear-gradient(90deg, var(--color-azulejo) 2px, transparent 2px);
+  background-size: 88px 88px;
 }
 
 @keyframes blink {
   0%, 92%, 100% { transform: scaleY(1); }
   95% { transform: scaleY(0.1); }
 }
+.eye-blink {
+  animation: blink 4s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
 
-body {
-  background: #f5f5f4;
-  color: #1c1917;
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.monito-talking {
+  animation: bob 0.6s ease-in-out infinite;
 }

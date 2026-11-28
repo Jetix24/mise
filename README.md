@@ -4,7 +4,7 @@
 
 **Solución.** Mise es una báscula con Super Intelligence (SI) que te tiene todo en su lugar para cocinar: pesa, descuenta inventario y te contesta la receta en voz alta, sin que toques el celular. Le dices "tengo 30 galletas y 20 brownies" y te da tandas, gramos de cada insumo, qué te falta, cuántos tuppers ocupas y en qué orden hornear. Con lo que hay en inventario te sugiere qué ofrecer esta semana y te redacta el mensaje de WhatsApp para tus clientes.
 
-- **App en vivo:** _(pendiente: URL de Vercel)_
+- **App en vivo:** https://mise-iota-amber.vercel.app
 - **Video:** _(pendiente: YouTube)_
 
 ## Cómo funciona
