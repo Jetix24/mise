@@ -75,6 +75,15 @@ curl $BASE/api/state
 | `GET` | `/api/scale?deviceId=demo` | — | Último peso |
 | `POST` | `/api/chat` | `{ "messages": [{ "role": "user", "content": "..." }], "deviceId": "demo" }` | `{ "text": "..." }` |
 | `GET` | `/api/state?deviceId=demo` | — | Peso, inventario y recetas |
+| `GET` / `POST` | `/api/recipes` | Receta: `name`, `yieldQty`, `yieldUnit`, `ovenTempC`, `ovenMinutes`, `container`, `unitsPerContainer`, `steps[]`, `ingredients[{ ingredientId, quantity }]` (en orden de pesado) | Lista / receta creada |
+| `GET` / `PUT` / `DELETE` | `/api/recipes/:id` | Receta completa (PUT) | Receta / 204 (DELETE archiva) |
+| `GET` / `POST` | `/api/ingredients` | `{ name, unit: "g" \| "ml" \| "pza", stockQty, minStock }` | Lista / insumo creado |
+| `PATCH` | `/api/ingredients/:id` | `{ name?, unit?, minStock?, costPerUnit? }` | Insumo |
+| `POST` | `/api/movements` | `{ ingredientId, type: "entrada" \| "uso" \| "merma" \| "ajuste", quantity }` o `fromScale: true` | Insumo con stock nuevo |
+
+### Datos (`supabase/schema.sql`)
+
+`ingredients` (insumos con unidad, stock y mínimo) · `recipes` (rinde por tanda, horno, recipiente, pasos) · `recipe_ingredients` (cantidad por tanda y `position` = orden de pesado) · `inventory_movements` (entrada, uso, merma, ajuste; origen báscula, manual o SI) · `scale_readings` (lo que manda el ESP32) · `devices`.
 
 ## Hardware
 

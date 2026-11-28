@@ -1,4 +1,4 @@
-import type { Ingredient, Recipe } from "./types.ts";
+import type { Ingredient, Recipe, Unit } from "./types.ts";
 
 export type OrderLine = { recipeId: string; units: number };
 
@@ -10,17 +10,18 @@ export type BatchPlan = {
   batches: number;
   unitsProduced: number;
   leftoverUnits: number;
-  ovenC: number;
-  ovenMin: number;
-  containers: { container: string; count: number };
+  ovenTempC: number | null;
+  ovenMinutes: number | null;
+  containers: { container: string; count: number } | null;
 };
 
 export type IngredientTotal = {
   id: string;
   name: string;
-  neededG: number;
-  stockG: number;
-  missingG: number;
+  unit: Unit;
+  needed: number;
+  stock: number;
+  missing: number;
 };
 
 export type ProductionPlan = {
@@ -31,25 +32,21 @@ export type ProductionPlan = {
   canProduce: boolean;
 };
 
+const round = (n: number) => Math.round(n * 100) / 100;
+
 /**
  * Junta varios pedidos en un solo plan: cuántas tandas de cada receta,
  * cuánto de cada insumo en total, qué falta y cuántos recipientes se ocupan.
  * La receta se multiplica por tandas completas, nunca por un factor fraccionario.
  */
-export function planProduction(
-  orders: OrderLine[],
-  recipes: Recipe[],
-  ingredients: Ingredient[],
-): ProductionPlan {
+export function planProduction(orders: OrderLine[], recipes: Recipe[], ingredients: Ingredient[]): ProductionPlan {
   const recipeById = new Map(recipes.map((r) => [r.id, r]));
   const ingredientById = new Map(ingredients.map((i) => [i.id, i]));
 
   // Pedidos repetidos de la misma receta se suman antes de calcular tandas.
   const unitsByRecipe = new Map<string, number>();
   for (const o of orders) {
-    if (!recipeById.has(o.recipeId)) {
-      throw new Error(`Receta desconocida: ${o.recipeId}`);
-    }
+    if (!recipeById.has(o.recipeId)) throw new Error(`Receta desconocida: ${o.recipeId}`);
     if (!(o.units > 0)) continue;
     unitsByRecipe.set(o.recipeId, (unitsByRecipe.get(o.recipeId) ?? 0) + o.units);
   }
@@ -59,10 +56,10 @@ export function planProduction(
 
   for (const [recipeId, units] of unitsByRecipe) {
     const r = recipeById.get(recipeId)!;
-    const n = Math.ceil(units / r.yieldUnits);
-    const produced = n * r.yieldUnits;
+    const n = Math.ceil(units / r.yieldQty);
+    const produced = n * r.yieldQty;
     for (const ing of r.ingredients) {
-      needed.set(ing.id, (needed.get(ing.id) ?? 0) + ing.grams * n);
+      needed.set(ing.ingredientId, (needed.get(ing.ingredientId) ?? 0) + ing.quantity * n);
     }
     batches.push({
       recipeId,
@@ -71,45 +68,44 @@ export function planProduction(
       batches: n,
       unitsProduced: produced,
       leftoverUnits: produced - units,
-      ovenC: r.ovenC,
-      ovenMin: r.ovenMin,
-      containers: {
-        container: r.storage.container,
-        count: Math.ceil(produced / r.storage.unitsPerContainer),
-      },
+      ovenTempC: r.ovenTempC,
+      ovenMinutes: r.ovenMinutes,
+      containers:
+        r.container && r.unitsPerContainer
+          ? { container: r.container, count: Math.ceil(produced / r.unitsPerContainer) }
+          : null,
     });
   }
 
-  const totals: IngredientTotal[] = [...needed].map(([id, neededG]) => {
+  const totals: IngredientTotal[] = [...needed].map(([id, qty]) => {
     const ing = ingredientById.get(id);
-    const stockG = ing?.stockG ?? 0;
+    const stock = ing?.stockQty ?? 0;
     return {
       id,
       name: ing?.name ?? id,
-      neededG,
-      stockG,
-      missingG: Math.max(0, neededG - stockG),
+      unit: ing?.unit ?? "g",
+      needed: round(qty),
+      stock,
+      missing: round(Math.max(0, qty - stock)),
     };
   });
 
   const ovenOrder = [...batches]
-    .sort((a, b) => a.ovenC - b.ovenC)
-    .map((b) => `${b.recipe} (${b.batches} tanda${b.batches === 1 ? "" : "s"} a ${b.ovenC} °C, ${b.ovenMin} min)`);
+    .sort((a, b) => (a.ovenTempC ?? Infinity) - (b.ovenTempC ?? Infinity))
+    .map((b) => {
+      const tandas = `${b.batches} tanda${b.batches === 1 ? "" : "s"}`;
+      return b.ovenTempC ? `${b.recipe} (${tandas} a ${b.ovenTempC} °C, ${b.ovenMinutes ?? "?"} min)` : `${b.recipe} (${tandas}, sin horno)`;
+    });
 
-  return {
-    batches,
-    ovenOrder,
-    ingredients: totals,
-    canProduce: totals.every((t) => t.missingG === 0),
-  };
+  return { batches, ovenOrder, ingredients: totals, canProduce: totals.every((t) => t.missing === 0) };
 }
 
-/** Cuántas unidades de cada receta alcanzan con el inventario actual. */
+/** Cuántas piezas de una receta alcanzan con el inventario actual. */
 export function maxUnitsFromStock(recipe: Recipe, ingredients: Ingredient[]): number {
-  const stock = new Map(ingredients.map((i) => [i.id, i.stockG]));
+  const stock = new Map(ingredients.map((i) => [i.id, i.stockQty]));
   let maxBatches = Infinity;
   for (const ing of recipe.ingredients) {
-    maxBatches = Math.min(maxBatches, Math.floor((stock.get(ing.id) ?? 0) / ing.grams));
+    maxBatches = Math.min(maxBatches, Math.floor((stock.get(ing.ingredientId) ?? 0) / ing.quantity));
   }
-  return Number.isFinite(maxBatches) ? maxBatches * recipe.yieldUnits : 0;
+  return Number.isFinite(maxBatches) ? maxBatches * recipe.yieldQty : 0;
 }

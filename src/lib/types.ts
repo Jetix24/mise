@@ -1,24 +1,45 @@
+export type Unit = "g" | "ml" | "pza";
+export const UNITS: Unit[] = ["g", "ml", "pza"];
+
 export type Ingredient = {
   id: string;
   name: string;
-  stockG: number;
-  minG: number;
+  unit: Unit;
+  stockQty: number;
+  minStock: number;
+  costPerUnit: number | null;
 };
 
-export type RecipeIngredient = { id: string; grams: number };
+export type RecipeIngredient = {
+  ingredientId: string;
+  /** Nombre y unidad del insumo, resueltos al leer. */
+  name: string;
+  unit: Unit;
+  /** Cantidad por tanda, en la unidad del insumo. */
+  quantity: number;
+  /** Orden en que se pesa (0 = primero). */
+  position: number;
+};
 
 export type Recipe = {
   id: string;
   name: string;
-  /** Unidades que salen de una tanda. */
-  yieldUnits: number;
-  unitName: string;
-  ovenC: number;
-  ovenMin: number;
-  storage: { container: string; unitsPerContainer: number };
-  ingredients: RecipeIngredient[];
+  category: string | null;
+  /** Piezas que salen de una tanda. */
+  yieldQty: number;
+  yieldUnit: string;
+  ovenTempC: number | null;
+  ovenMinutes: number | null;
+  container: string | null;
+  unitsPerContainer: number | null;
   steps: string[];
+  notes: string | null;
+  active: boolean;
+  ingredients: RecipeIngredient[];
 };
+
+export type MovementType = "entrada" | "uso" | "merma" | "ajuste";
+export type MovementSource = "bascula" | "manual" | "si";
 
 export type ScaleReading = {
   deviceId: string;

@@ -2,21 +2,15 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Ingredient, Recipe, Unit } from "@/lib/types";
+import { Sidebar } from "./components/Sidebar";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Ingredient = { id: string; name: string; stockG: number; minG: number };
-type RecipeLite = {
-  id: string;
-  name: string;
-  ovenC: number;
-  ovenMin: number;
-  ingredients: { id: string; name: string; grams: number }[];
-};
 type State = {
   mode: "supabase" | "memory";
   reading: { grams: number; at: string } | null;
   ingredients: Ingredient[];
-  recipes: RecipeLite[];
+  recipes: Recipe[];
 };
 type Face = "idle" | "listening" | "thinking" | "talking" | "weighing" | "done";
 type Guide = { recipeId: string; step: number; baseline: number };
@@ -41,7 +35,9 @@ function makeRecognition(): Recognition | null {
 }
 
 const DEVICE = "demo";
-const fmt = (g: number) => Math.round(g).toLocaleString("es-MX");
+const fmt = (n: number) => (Math.round(n * 10) / 10).toLocaleString("es-MX");
+const UNIT_WORD: Record<Unit, string> = { g: "gramos", ml: "mililitros", pza: "piezas" };
+const say = (qty: number, unit: Unit, name: string) => `${fmt(qty)} ${UNIT_WORD[unit]} de ${name}`;
 
 export default function Mise() {
   const [state, setState] = useState<State | null>(null);
@@ -56,34 +52,32 @@ export default function Mise() {
   const endRef = useRef<HTMLDivElement>(null);
   const lastAt = useRef<string | null>(null);
   const announced = useRef<string | null>(null);
+  const weighTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  // Peso e inventario en vivo.
-  useEffect(() => {
-    let alive = true;
-    let weighTimer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      try {
-        const res = await fetch(`/api/state?deviceId=${DEVICE}`, { cache: "no-store" });
-        if (!res.ok || !alive) return;
-        const s: State = await res.json();
-        setState(s);
-        const at = s.reading?.at ?? null;
-        if (lastAt.current && at && at !== lastAt.current) {
-          setWeighing(true);
-          clearTimeout(weighTimer);
-          weighTimer = setTimeout(() => setWeighing(false), 2500);
-        }
-        lastAt.current = at;
-      } catch {}
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-      clearTimeout(weighTimer);
-    };
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/state?deviceId=${DEVICE}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const s: State = await res.json();
+      setState(s);
+      const at = s.reading?.at ?? null;
+      if (lastAt.current && at && at !== lastAt.current) {
+        setWeighing(true);
+        clearTimeout(weighTimer.current);
+        weighTimer.current = setTimeout(() => setWeighing(false), 2500);
+      }
+      lastAt.current = at;
+    } catch {}
   }, []);
+
+  // Peso, recetas e inventario en vivo.
+  useEffect(() => {
+    // Primera carga + sondeo cada segundo; setState ocurre al resolver el fetch.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    refresh();
+    const id = setInterval(refresh, 1000);
+    return () => clearInterval(id);
+  }, [refresh]);
 
   useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [messages]);
 
@@ -118,12 +112,13 @@ export default function Mise() {
         const reply: string = data.text ?? data.error ?? "No te entendí.";
         setMessages([...next, { role: "assistant", content: reply }]);
         speak(reply);
+        refresh();
       } catch {
         setMessages([...next, { role: "assistant", content: "Se cayó la conexión." }]);
         setBusy(null);
       }
     },
-    [messages, speak],
+    [messages, speak, refresh],
   );
 
   const listen = () => {
@@ -145,16 +140,23 @@ export default function Mise() {
   const grams = state?.reading?.grams ?? 0;
   const recipe = guide ? state?.recipes.find((r) => r.id === guide.recipeId) : undefined;
   const ing = recipe && guide ? recipe.ingredients[guide.step] : undefined;
+  const counted = ing?.unit === "pza"; // las piezas se cuentan, no se pesan
   const current = guide ? Math.max(0, grams - guide.baseline) : 0;
-  const target = ing?.grams ?? 0;
-  const reached = !!ing && current >= target * 0.97;
-  const over = !!ing && current > target * 1.05;
+  const target = ing?.quantity ?? 0;
+  const reached = !!ing && !counted && current >= target * 0.97;
+  const over = !!ing && !counted && current > target * 1.05;
 
-  const startGuide = (r: RecipeLite) => {
+  const announceStep = (r: Recipe, step: number) => {
+    const n = r.ingredients[step];
+    return `Paso ${step + 1} de ${r.ingredients.length}: ${say(n.quantity, n.unit, n.name)}.`;
+  };
+
+  const startGuide = (r: Recipe) => {
+    if (!r.ingredients.length) return;
     setGuide({ recipeId: r.id, step: 0, baseline: grams });
     announced.current = null;
-    const first = r.ingredients[0];
-    speak(`${r.name}. Paso 1 de ${r.ingredients.length}: ${fmt(first.grams)} gramos de ${first.name}.`);
+    speak(`${r.name}. ${announceStep(r, 0)}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const nextStep = () => {
@@ -162,38 +164,41 @@ export default function Mise() {
     const step = guide.step + 1;
     if (step >= recipe.ingredients.length) {
       setGuide(null);
-      speak(`Listo, ya pesaste todo para ${recipe.name}. Horno a ${recipe.ovenC} grados por ${recipe.ovenMin} minutos.`);
+      speak(
+        `Listo, ya está todo para ${recipe.name}.` +
+          (recipe.ovenTempC ? ` Horno a ${recipe.ovenTempC} grados por ${recipe.ovenMinutes ?? "los"} minutos.` : ""),
+      );
       return;
     }
     setGuide({ ...guide, step, baseline: grams });
     announced.current = null;
-    const n = recipe.ingredients[step];
-    speak(`Paso ${step + 1} de ${recipe.ingredients.length}: ${fmt(n.grams)} gramos de ${n.name}.`);
+    speak(announceStep(recipe, step));
   };
 
   // Anuncia una sola vez cuando se llega a la cantidad (o cuando se pasa).
   useEffect(() => {
-    if (!guide || !ing || !recipe) return;
+    if (!guide || !ing || !recipe || counted) return;
     const key = `${guide.recipeId}:${guide.step}`;
     if (over && announced.current !== `${key}:over`) {
       announced.current = `${key}:over`;
-      speak(`Llevas ${fmt(current)} gramos, te pasaste por ${fmt(current - target)}.`);
+      speak(`Llevas ${fmt(current)} ${UNIT_WORD[ing.unit]}, te pasaste por ${fmt(current - target)}.`);
     } else if (reached && !over && announced.current !== key && announced.current !== `${key}:over`) {
       announced.current = key;
+       
       setDoneFlash(true);
       setTimeout(() => setDoneFlash(false), 2500);
       const n = recipe.ingredients[guide.step + 1];
       speak(
-        `Listo: ${fmt(current)} gramos de ${ing.name}.` +
-          (n ? ` Luego va ${n.name}: ${fmt(n.grams)} gramos.` : " Era el último."),
+        `Listo: ${say(current, ing.unit, ing.name)}.` +
+          (n ? ` Luego va ${n.name}: ${fmt(n.quantity)} ${UNIT_WORD[n.unit]}.` : " Era el último."),
       );
     }
-  }, [reached, over, current, target, guide, ing, recipe, speak]);
+  }, [reached, over, counted, current, target, guide, ing, recipe, speak]);
 
   const face: Face = busy ?? (doneFlash || (guide && reached && !over) ? "done" : weighing ? "weighing" : "idle");
 
   return (
-    <main className="mx-auto grid w-full max-w-6xl gap-6 p-5 lg:grid-cols-[1fr_340px] lg:p-8">
+    <main className="mx-auto grid w-full max-w-6xl gap-6 p-5 lg:grid-cols-[1fr_360px] lg:p-8">
       <section className="flex flex-col gap-6">
         <header className="flex flex-wrap items-end justify-between gap-2">
           <Image src="/brand/logo.svg" alt="mise" width={148} height={100} priority />
@@ -212,34 +217,54 @@ export default function Mise() {
                   Paso {guide.step + 1} de {recipe.ingredients.length} · {recipe.name}
                 </div>
                 <div className="text-xl">{ing.name}</div>
-                <div className="font-display text-6xl font-extrabold tabular-nums leading-tight sm:text-7xl">
-                  {fmt(current)} <span className="text-4xl">/ {fmt(target)} g</span>
-                </div>
-                <div className="mt-2 h-4 w-full overflow-hidden rounded-full bg-azulejo">
-                  <div
-                    className={`h-full rounded-full transition-all ${over ? "bg-grafito" : "bg-madera"}`}
-                    style={{ width: `${Math.min(100, (current / target) * 100)}%` }}
-                  />
-                </div>
-                <div className="mt-2 font-display text-lg font-bold">
-                  {over ? (
-                    <span>⚠ Te pasaste por {fmt(current - target)} g</span>
-                  ) : reached ? (
-                    <span className="text-salvia-profunda">✓ ¡Listo!</span>
-                  ) : (
-                    <span className="text-salvia-profunda">Faltan {fmt(target - current)} g</span>
-                  )}
-                </div>
-                <div className="mt-4 flex flex-wrap gap-2">
+                {counted ? (
+                  <>
+                    <div className="font-display text-7xl font-extrabold leading-tight">
+                      {fmt(target)} <span className="text-4xl">pza</span>
+                    </div>
+                    <div className="font-display text-lg font-bold text-salvia-profunda">
+                      Se cuenta, no se pesa. Agrégalo y dale Siguiente.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="font-display text-6xl font-extrabold tabular-nums leading-tight sm:text-7xl">
+                      {fmt(current)}{" "}
+                      <span className="text-4xl">
+                        / {fmt(target)} {ing.unit}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-4 w-full overflow-hidden rounded-full bg-azulejo">
+                      <div
+                        className={`h-full rounded-full transition-all ${over ? "bg-grafito" : "bg-madera"}`}
+                        style={{ width: `${Math.min(100, (current / target) * 100)}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 font-display text-lg font-bold">
+                      {over ? (
+                        <span>⚠ Te pasaste por {fmt(current - target)} {ing.unit}</span>
+                      ) : reached ? (
+                        <span className="text-salvia-profunda">✓ ¡Listo!</span>
+                      ) : (
+                        <span className="text-salvia-profunda">
+                          Faltan {fmt(target - current)} {ing.unit}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
+                <div className="mt-4 flex flex-wrap justify-center gap-2 sm:justify-start">
                   <button onClick={nextStep} className="rounded-full bg-salvia-profunda px-6 py-3 font-bold text-lino">
                     {guide.step + 1 === recipe.ingredients.length ? "Terminar" : "Siguiente"}
                   </button>
-                  <button
-                    onClick={() => setGuide({ ...guide, baseline: grams })}
-                    className="rounded-full border-2 border-azulejo px-5 py-3 font-bold"
-                  >
-                    Tarar
-                  </button>
+                  {!counted && (
+                    <button
+                      onClick={() => setGuide({ ...guide, baseline: grams })}
+                      className="rounded-full border-2 border-azulejo px-5 py-3 font-bold"
+                    >
+                      Tarar
+                    </button>
+                  )}
                   <button onClick={() => setGuide(null)} className="rounded-full px-5 py-3 font-bold text-salvia-profunda">
                     Salir
                   </button>
@@ -320,47 +345,18 @@ export default function Mise() {
         </div>
       </section>
 
-      <aside className="space-y-6">
-        <div className="rounded-[2rem] border-2 border-azulejo bg-white p-5">
-          <h2 className="mb-3 font-display text-xl font-bold text-salvia-profunda">Recetas</h2>
-          <ul className="space-y-2">
-            {state?.recipes.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-2 rounded-2xl bg-lino px-3 py-2">
-                <div>
-                  <div className="font-semibold leading-tight">{r.name}</div>
-                  <div className="text-base">
-                    {r.ovenC} °C · {r.ovenMin} min
-                  </div>
-                </div>
-                <button
-                  onClick={() => startGuide(r)}
-                  className="shrink-0 rounded-full bg-madera px-4 py-2 font-bold text-grafito"
-                >
-                  Pesar
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="rounded-[2rem] border-2 border-azulejo bg-white p-5">
-          <h2 className="mb-3 font-display text-xl font-bold text-salvia-profunda">Inventario</h2>
-          <ul className="space-y-1">
-            {state?.ingredients.map((i) => {
-              const low = i.stockG < i.minG;
-              return (
-                <li key={i.id} className="flex justify-between gap-2">
-                  <span className={low ? "font-bold" : ""}>
-                    {i.name}
-                    {low && <span className="ml-2 rounded-full bg-madera px-2 text-sm">⚠ bajo</span>}
-                  </span>
-                  <span className="tabular-nums">{fmt(i.stockG)} g</span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-        {state?.mode === "memory" && <p className="text-base">Modo demo: datos de ejemplo en memoria.</p>}
-      </aside>
+      <div className="space-y-3">
+        <Sidebar
+          recipes={state?.recipes ?? []}
+          ingredients={state?.ingredients ?? []}
+          deviceId={DEVICE}
+          onWeigh={startGuide}
+          onChanged={refresh}
+        />
+        {state?.mode === "memory" && (
+          <p className="px-2 text-base">Modo demo: datos de ejemplo en memoria, se reinician al redeploy.</p>
+        )}
+      </div>
     </main>
   );
 }
