@@ -3,7 +3,9 @@
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ingredient, Recipe, Unit } from "@/lib/types";
+import { ScaleConnect } from "./components/ScaleConnect";
 import { Sidebar } from "./components/Sidebar";
+import { recordUntilSilence, unlockAudio } from "./voice-client";
 
 type Msg = { role: "user" | "assistant"; content: string };
 type State = {
@@ -55,6 +57,17 @@ export default function Mise() {
   const lastAt = useRef<string | null>(null);
   const announced = useRef<string | null>(null);
   const weighTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Voz del servidor (Groq + ElevenLabs) si hay llaves; si no, la del navegador.
+  const [voiceCfg, setVoiceCfg] = useState({ stt: false, tts: false });
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const stopRecording = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    fetch("/api/voice/config")
+      .then((r) => r.json())
+      .then(setVoiceCfg)
+      .catch(() => {});
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -83,17 +96,42 @@ export default function Mise() {
 
   useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [messages]);
 
+  const speakBrowser = useCallback((text: string) => {
+    if (!("speechSynthesis" in window)) return setBusy(null);
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "es-MX";
+    u.onend = () => setBusy((b) => (b === "talking" ? null : b));
+    setBusy("talking");
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }, []);
+
   const speak = useCallback(
-    (text: string) => {
-      if (!voiceOn || !("speechSynthesis" in window)) return setBusy(null);
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "es-MX";
-      u.onend = () => setBusy((b) => (b === "talking" ? null : b));
+    async (text: string) => {
+      if (!voiceOn) return setBusy(null);
+      if (!voiceCfg.tts) return speakBrowser(text);
       setBusy("talking");
-      speechSynthesis.cancel();
-      speechSynthesis.speak(u);
+      try {
+        const res = await fetch("/api/speak", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        if (!res.ok) throw new Error("tts");
+        const url = URL.createObjectURL(await res.blob());
+        const audio = (audioRef.current ??= new Audio());
+        audio.pause();
+        audio.src = url;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          setBusy((b) => (b === "talking" ? null : b));
+        };
+        await audio.play();
+      } catch {
+        speakBrowser(text);
+      }
     },
-    [voiceOn],
+    [voiceOn, voiceCfg.tts, speakBrowser],
   );
 
   const send = useCallback(
@@ -124,9 +162,53 @@ export default function Mise() {
     [messages, speak, refresh],
   );
 
-  const listen = () => {
-    if (busy === "listening") return recRef.current?.stop();
+  const listen = async () => {
+    if (busy === "listening") {
+      stopRecording.current?.();
+      return recRef.current?.stop();
+    }
     setVoiceError(null);
+    // Desbloquea el audio con este clic (Safari no deja reproducir sin gesto).
+    unlockAudio((audioRef.current ??= new Audio()));
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+
+    if (voiceCfg.stt) {
+      // Mismo flujo que el ESP32: grabar → Whisper (Groq) → Claude → voz.
+      setBusy("listening");
+      const { done, stop } = recordUntilSilence();
+      stopRecording.current = stop;
+      try {
+        const blob = await done;
+        stopRecording.current = null;
+        setBusy("thinking");
+        setInput("Transcribiendo…");
+        const form = new FormData();
+        form.append("audio", blob);
+        const res = await fetch("/api/transcribe", { method: "POST", body: form });
+        const data = await res.json();
+        setInput("");
+        if (!res.ok) throw new Error(data.error);
+        if (!data.text) {
+          setBusy(null);
+          return setVoiceError("No te escuché. Pícale a Hablar y di tu pregunta en voz alta.");
+        }
+        send(data.text);
+      } catch (err) {
+        stopRecording.current = null;
+        setBusy(null);
+        setInput("");
+        const name = err instanceof DOMException ? err.name : "";
+        setVoiceError(
+          name === "NotAllowedError"
+            ? VOICE_ERRORS["not-allowed"]
+            : name === "NotFoundError"
+              ? VOICE_ERRORS["audio-capture"]
+              : "No pude transcribir el audio. Intenta otra vez o escribe tu pregunta.",
+        );
+      }
+      return;
+    }
+
     const rec = makeRecognition();
     if (!rec) return setVoiceError(VOICE_ERRORS.unsupported);
     // Escucha continua: muestra en vivo lo que entiende y manda la pregunta
@@ -314,6 +396,8 @@ export default function Mise() {
             )}
           </div>
         </div>
+
+        <ScaleConnect lastAt={state?.reading?.at ?? null} deviceId={DEVICE} />
 
         {/* Conversación */}
         <div className="flex min-h-80 flex-col rounded-[2rem] border-2 border-azulejo bg-white">

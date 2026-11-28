@@ -80,6 +80,9 @@ curl $BASE/api/state
 | `GET` / `POST` | `/api/ingredients` | `{ name, unit: "g" \| "ml" \| "pza", stockQty, minStock }` | Lista / insumo creado |
 | `PATCH` | `/api/ingredients/:id` | `{ name?, unit?, minStock?, costPerUnit? }` | Insumo |
 | `POST` | `/api/movements` | `{ ingredientId, type: "entrada" \| "uso" \| "merma" \| "ajuste", quantity }` o `fromScale: true` | Insumo con stock nuevo |
+| `POST` | `/api/voice?deviceId=demo&format=pcm_16000` | Cuerpo = WAV grabado (`Content-Type: audio/wav`) | Audio de Mise (PCM 16 kHz o `format=mp3`); headers `X-Transcript` y `X-Reply`. Groq → Claude con tools → ElevenLabs |
+| `POST` | `/api/transcribe` | form-data `audio` | `{ "text": "..." }` (Whisper en Groq) |
+| `POST` | `/api/speak` | `{ "text": "..." }` | MP3 (ElevenLabs) |
 
 ### Datos (`supabase/schema.sql`)
 

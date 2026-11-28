@@ -29,12 +29,14 @@ const float MIN_CHANGE_G = 2.0;       // solo manda si cambió al menos esto
 const float STABLE_RANGE_G = 1.5;     // variación máxima para considerarlo estable
 const int STABLE_SAMPLES = 5;         // lecturas seguidas dentro del rango
 const unsigned long MIN_SEND_MS = 400;
+const unsigned long HEARTBEAT_MS = 20000;
 
 HX711 scale;
 float window_[STABLE_SAMPLES];
 int windowIdx = 0;
 int windowCount = 0;
 float lastSent = -9999;
+float lastPrinted = -9999;
 unsigned long lastSendAt = 0;
 
 void connectWifi() {
@@ -71,6 +73,9 @@ void tare() {
   scale.tare(15);
   windowCount = 0;
   Serial.println("Tara lista (0 g)");
+  Serial.println("W:0.0");
+  lastPrinted = 0;
+  lastSendAt = millis();
   if (sendWeight(0)) lastSent = 0;
 }
 
@@ -135,10 +140,15 @@ void loop() {
   float stable = sum / STABLE_SAMPLES;
 
   bool isStable = (hi - lo) <= STABLE_RANGE_G;
-  bool changed = fabs(stable - lastSent) >= MIN_CHANGE_G;
+  bool changed = fabs(stable - lastPrinted) >= MIN_CHANGE_G;
   bool cooled = millis() - lastSendAt >= MIN_SEND_MS;
+  // Latido: aunque no cambie, manda el peso cada 20 s para que la app vea la báscula conectada.
+  bool heartbeat = millis() - lastSendAt >= HEARTBEAT_MS;
 
-  if (isStable && changed && cooled) {
+  if (isStable && ((changed && cooled) || heartbeat)) {
+    // Línea para la app por USB (botón "Conectar báscula por USB" en Chrome).
+    Serial.printf("W:%.1f\n", stable);
+    lastPrinted = stable;
     lastSendAt = millis();
     if (sendWeight(stable)) lastSent = stable;
   }
