@@ -19,6 +19,7 @@ type Guide = { recipeId: string; step: number; baseline: number };
 type Recognition = {
   lang: string;
   interimResults: boolean;
+  continuous: boolean;
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
@@ -128,22 +129,32 @@ export default function Mise() {
     setVoiceError(null);
     const rec = makeRecognition();
     if (!rec) return setVoiceError(VOICE_ERRORS.unsupported);
-    let heard = false;
+    // Escucha continua: muestra en vivo lo que entiende y manda la pregunta
+    // tras 1.5 s de silencio (Safari corta muy pronto en modo no continuo).
+    let text = "";
     let failed = false;
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    const maxTimer = setTimeout(() => rec.stop(), 15000);
     rec.lang = "es-MX";
-    rec.interimResults = false;
+    rec.continuous = true;
+    rec.interimResults = true;
     rec.onresult = (e) => {
-      heard = true;
-      send(e.results[0][0].transcript);
+      text = Array.from(e.results, (r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+      setInput(text);
+      clearTimeout(silence);
+      silence = setTimeout(() => rec.stop(), 1500);
     };
     rec.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return; // lo resuelve onend
       failed = true;
-      setBusy(null);
       setVoiceError(VOICE_ERRORS[e.error] ?? `Falló el micrófono (${e.error}). Escribe tu pregunta.`);
     };
     rec.onend = () => {
+      clearTimeout(silence);
+      clearTimeout(maxTimer);
       setBusy((b) => (b === "listening" ? null : b));
-      if (!heard && !failed) setVoiceError(VOICE_ERRORS["no-speech"]);
+      if (text) send(text);
+      else if (!failed) setVoiceError(VOICE_ERRORS["no-speech"]);
     };
     recRef.current = rec;
     speechSynthesis.cancel();
@@ -402,7 +413,8 @@ const VOICE_ERRORS: Record<string, string> = {
   "not-allowed": "Mise no tiene permiso del micrófono. Dale permiso en el candado de la barra de direcciones.",
   "service-not-allowed": "Este navegador bloquea el reconocimiento de voz. Abre Mise en Google Chrome o Safari.",
   "audio-capture": "No encuentro micrófono. Revisa que esté conectado.",
-  "no-speech": "No te escuché. Pícale a Hablar y di tu pregunta en voz alta.",
+  "no-speech":
+    "No te escuché. En Safari activa el Dictado (Ajustes del Sistema → Teclado → Dictado) y da permiso al micrófono; si sigue igual, usa Google Chrome.",
   aborted: "Se canceló la escucha. Inténtalo otra vez.",
   "language-not-supported": "Este navegador no reconoce español. Abre Mise en Google Chrome.",
 };
