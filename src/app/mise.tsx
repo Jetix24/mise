@@ -94,7 +94,11 @@ export default function Mise() {
     return () => clearInterval(id);
   }, [refresh]);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), [messages]);
+  // Con llaves: en Chromium scrollIntoView regresa una Promise, y si el efecto
+  // la regresa React truena al limpiarlo ("destroy is not a function").
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [messages]);
 
   const speakBrowser = useCallback((text: string) => {
     if (!("speechSynthesis" in window)) return setBusy(null);
