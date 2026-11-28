@@ -4,13 +4,15 @@
 import { createClient } from "@supabase/supabase-js";
 import seed from "../src/data/seed.json" with { type: "json" };
 
-try {
-  process.loadEnvFile(".env.local");
-} catch {}
-const url = process.env.SUPABASE_URL;
+for (const f of [".env.local", ".env"]) {
+  try {
+    process.loadEnvFile(f);
+  } catch {}
+}
+const url = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!url || !key) {
-  console.error("Faltan SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en .env.local");
+  console.error("Faltan SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en .env o .env.local");
   process.exit(1);
 }
 
