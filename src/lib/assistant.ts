@@ -15,14 +15,21 @@ Reglas:
 - Si te piden guiar una receta, da un paso a la vez y espera a que te digan "listo" o "siguiente".
 - Si te piden un mensaje para clientes, ahí sí puedes escribir el mensaje completo de WhatsApp.`;
 
+// La báscula dice la respuesta con ElevenLabs desde el ESP32: cada carácter gasta créditos
+// y la persona está parada frente a ella con las manos ocupadas.
+const FROM_SCALE = `
+
+Esta pregunta llegó por voz a la báscula. Contesta en UNA sola frase corta, de menos de 25 palabras.
+Si te piden un mensaje de WhatsApp, di que ya lo dejaste en la pantalla y escríbelo completo después de esa frase.`;
+
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 /** Le pregunta a la SI con las herramientas de Mise y devuelve el texto de la respuesta. */
-export async function ask(messages: ChatMessage[], deviceId: string): Promise<string> {
+export async function ask(messages: ChatMessage[], deviceId: string, source: "web" | "bascula" = "web"): Promise<string> {
   const final = await client.beta.messages.toolRunner({
     model: "claude-opus-5-5",
     max_tokens: 4000,
-    system: SYSTEM,
+    system: source === "bascula" ? SYSTEM + FROM_SCALE : SYSTEM,
     tools: miseTools(deviceId),
     messages,
     max_iterations: 8,

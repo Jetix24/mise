@@ -41,6 +41,18 @@ export type Recipe = {
 export type MovementType = "entrada" | "uso" | "merma" | "ajuste";
 export type MovementSource = "bascula" | "manual" | "si";
 
+/** De dónde vino la pregunta: la web o la báscula (ESP32, "oye Mis"). */
+export type ChatSource = "web" | "bascula";
+
+/** Un mensaje guardado de la conversación con Mise. */
+export type ChatEntry = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  source: ChatSource;
+  at: string;
+};
+
 export type ScaleReading = {
   deviceId: string;
   grams: number;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Anthropic, ask } from "@/lib/assistant";
+import { getStore } from "@/lib/store";
 
 export const maxDuration = 60;
 
@@ -9,6 +10,8 @@ const Body = z.object({
     .min(1)
     .max(40),
   deviceId: z.string().max(64).default("demo"),
+  /** "bascula" = la pregunta llegó por voz a la báscula ("oye Mis"). */
+  source: z.enum(["web", "bascula"]).default("web"),
 });
 
 export async function POST(req: Request) {
@@ -19,8 +22,19 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return Response.json({ error: "Body inválido", issues: parsed.error.issues }, { status: 400 });
   }
+  const { messages, deviceId, source } = parsed.data;
   try {
-    return Response.json({ text: await ask(parsed.data.messages, parsed.data.deviceId) });
+    const text = await ask(messages, deviceId, source);
+    // Guarda solo el turno nuevo (la pregunta y su respuesta) para el historial de la app.
+    // Si falla el guardado, la respuesta igual sale.
+    const question = messages.at(-1)!;
+    await getStore()
+      .addChat(deviceId, [
+        { role: "user", content: question.content, source },
+        { role: "assistant", content: text, source },
+      ])
+      .catch((err) => console.error("No se guardó el chat", err));
+    return Response.json({ text });
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError) {
       return Response.json({ error: "Muchas peticiones, intenta en unos segundos." }, { status: 429 });

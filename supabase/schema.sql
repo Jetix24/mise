@@ -71,6 +71,17 @@ create table scale_readings (
 );
 create index scale_readings_device_idx on scale_readings (device_id, created_at desc);
 
+-- Conversación con Mise (web y báscula), para ver el historial en la app
+create table chat_messages (
+  id bigserial primary key,
+  device_id text not null,
+  role text not null check (role in ('user', 'assistant')),
+  content text not null,
+  source text not null default 'web' check (source in ('web', 'bascula')),
+  created_at timestamptz not null default now()
+);
+create index chat_messages_device_idx on chat_messages (device_id, id desc);
+
 -- Básculas registradas (opcional)
 create table devices (
   id text primary key,
@@ -86,3 +97,4 @@ alter table recipe_ingredients enable row level security;
 alter table inventory_movements enable row level security;
 alter table scale_readings enable row level security;
 alter table devices enable row level security;
+alter table chat_messages enable row level security;

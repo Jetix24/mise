@@ -73,8 +73,8 @@ curl $BASE/api/state
 | --- | --- | --- | --- |
 | `POST` | `/api/scale` | `{ "deviceId": "demo", "grams": 250 }` (+ header `x-device-token` si `DEVICE_TOKEN` está definido) | La lectura guardada |
 | `GET` | `/api/scale?deviceId=demo` | — | Último peso |
-| `POST` | `/api/chat` | `{ "messages": [{ "role": "user", "content": "..." }], "deviceId": "demo" }` | `{ "text": "..." }` |
-| `GET` | `/api/state?deviceId=demo` | — | Peso, inventario y recetas |
+| `POST` | `/api/chat` | `{ "messages": [{ "role": "user", "content": "..." }], "deviceId": "demo", "source": "web" \| "bascula" }` | `{ "text": "..." }`. Guarda la pregunta y la respuesta en `chat_messages`. Con `source: "bascula"` contesta en una frase |
+| `GET` | `/api/state?deviceId=demo` | — | Peso, inventario, recetas y `chat: { persisted, messages }` (últimos 50, web y báscula) |
 | `GET` / `POST` | `/api/recipes` | Receta: `name`, `yieldQty`, `yieldUnit`, `ovenTempC`, `ovenMinutes`, `container`, `unitsPerContainer`, `steps[]`, `ingredients[{ ingredientId, quantity }]` (en orden de pesado) | Lista / receta creada |
 | `GET` / `PUT` / `DELETE` | `/api/recipes/:id` | Receta completa (PUT) | Receta / 204 (DELETE archiva) |
 | `GET` / `POST` | `/api/ingredients` | `{ name, unit: "g" \| "ml" \| "pza", stockQty, minStock }` | Lista / insumo creado |
@@ -86,7 +86,7 @@ curl $BASE/api/state
 
 ### Datos (`supabase/schema.sql`)
 
-`ingredients` (insumos con unidad, stock y mínimo) · `recipes` (rinde por tanda, horno, recipiente, pasos) · `recipe_ingredients` (cantidad por tanda y `position` = orden de pesado) · `inventory_movements` (entrada, uso, merma, ajuste; origen báscula, manual o SI) · `scale_readings` (lo que manda el ESP32) · `devices`.
+`ingredients` (insumos con unidad, stock y mínimo) · `recipes` (rinde por tanda, horno, recipiente, pasos) · `recipe_ingredients` (cantidad por tanda y `position` = orden de pesado) · `inventory_movements` (entrada, uso, merma, ajuste; origen báscula, manual o SI) · `scale_readings` (lo que manda el ESP32) · `chat_messages` (la conversación de la web y de la báscula; para una base que ya existe corre `supabase/chat_messages.sql`) · `devices`.
 
 ## Hardware
 
