@@ -1,18 +1,20 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Ingredient, Recipe, Unit } from "@/lib/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChatEntry, ChatSource, Ingredient, Recipe, Unit } from "@/lib/types";
 import { ScaleConnect } from "./components/ScaleConnect";
 import { Sidebar } from "./components/Sidebar";
 import { recordUntilSilence, unlockAudio } from "./voice-client";
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = { role: "user" | "assistant"; content: string; source?: ChatSource };
 type State = {
   mode: "supabase" | "memory";
   reading: { grams: number; at: string } | null;
   ingredients: Ingredient[];
   recipes: Recipe[];
+  /** Conversación guardada (web + báscula). persisted=false: falta la tabla y el chat vive solo en esta pestaña. */
+  chat?: { persisted: boolean; messages: ChatEntry[] };
 };
 type Face = "idle" | "listening" | "thinking" | "talking" | "weighing" | "done";
 type Guide = { recipeId: string; step: number; baseline: number };
@@ -44,7 +46,10 @@ const say = (qty: number, unit: Unit, name: string) => `${fmt(qty)} ${UNIT_WORD[
 
 export default function Mise() {
   const [state, setState] = useState<State | null>(null);
+  // Chat local: lo que se usa si la conversación no se guarda en el servidor.
   const [messages, setMessages] = useState<Msg[]>([]);
+  // Con historial en el servidor: la pregunta que se acaba de mandar desde la web, hasta que llega guardada.
+  const [pending, setPending] = useState<Msg | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState<"listening" | "thinking" | "talking" | null>(null);
   const [voiceOn, setVoiceOn] = useState(true);
@@ -98,7 +103,16 @@ export default function Mise() {
   // la regresa React truena al limpiarlo ("destroy is not a function").
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages]);
+  }, [messages, state?.chat?.messages.length, pending]);
+
+  // Lo que se pinta: lo guardado en el servidor (incluye lo que se le dijo a la báscula),
+  // o el chat local si la tabla chat_messages todavía no existe.
+  const persisted = state?.chat?.persisted ?? false;
+  const saved = state?.chat?.messages;
+  const shown: Msg[] = useMemo(
+    () => (persisted ? [...(saved ?? []), ...(pending ? [pending] : [])] : messages),
+    [persisted, saved, pending, messages],
+  );
 
   const speakBrowser = useCallback((text: string) => {
     if (!("speechSynthesis" in window)) return setBusy(null);
@@ -142,8 +156,12 @@ export default function Mise() {
     async (text: string) => {
       const content = text.trim();
       if (!content) return;
-      const next: Msg[] = [...messages, { role: "user", content }];
-      setMessages(next);
+      // El contexto para la SI es lo que se ve en pantalla, incluida la plática con la báscula.
+      const history: Msg[] = shown.map(({ role, content }) => ({ role, content }));
+      const question: Msg = { role: "user", content, source: "web" };
+      const next: Msg[] = [...history, question];
+      if (persisted) setPending(question);
+      else setMessages(next);
       setInput("");
       setVoiceError(null);
       setBusy("thinking");
@@ -151,19 +169,29 @@ export default function Mise() {
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ messages: next.slice(-20), deviceId: DEVICE }),
+          body: JSON.stringify({
+            messages: next.slice(-20).map(({ role, content }) => ({ role, content })),
+            deviceId: DEVICE,
+            source: "web",
+          }),
         });
         const data = await res.json();
         const reply: string = data.text ?? data.error ?? "No te entendí.";
-        setMessages([...next, { role: "assistant", content: reply }]);
+        if (persisted) {
+          await refresh(); // ya trae la pregunta y la respuesta guardadas
+          setPending(null);
+        } else {
+          setMessages([...next, { role: "assistant", content: reply }]);
+        }
         speak(reply);
-        refresh();
+        if (!persisted) refresh();
       } catch {
+        setPending(null);
         setMessages([...next, { role: "assistant", content: "Se cayó la conexión." }]);
         setBusy(null);
       }
     },
-    [messages, speak, refresh],
+    [shown, persisted, speak, refresh],
   );
 
   const listen = async () => {
@@ -406,7 +434,7 @@ export default function Mise() {
         {/* Conversación */}
         <div className="flex min-h-80 flex-col rounded-[2rem] border-2 border-azulejo bg-white">
           <div className="max-h-[28rem] flex-1 space-y-3 overflow-y-auto p-5">
-            {messages.length === 0 && (
+            {shown.length === 0 && (
               <div className="space-y-2">
                 <p className="font-display font-bold text-salvia-profunda">Pregúntale a Mise:</p>
                 {EXAMPLES.map((ex) => (
@@ -420,8 +448,11 @@ export default function Mise() {
                 ))}
               </div>
             )}
-            {messages.map((m, i) => (
+            {shown.map((m, i) => (
               <div key={i} className={m.role === "user" ? "text-right" : ""}>
+                {m.source === "bascula" && m.role === "user" && (
+                  <div className="mb-1 text-sm font-bold text-salvia-profunda">🎙 dicho a la báscula</div>
+                )}
                 <span
                   className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-left ${
                     m.role === "user" ? "bg-salvia-profunda text-lino" : "bg-lino"

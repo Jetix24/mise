@@ -333,6 +333,7 @@ String askPlatform(const String& question) {
     m["role"] = histRole[i]; m["content"] = histText[i];
   }
   req["deviceId"] = DEVICE_ID;
+  req["source"] = "bascula";  // la app lo muestra en el chat y contesta en una frase
   String payload; serializeJson(req, payload);
   String resp;
   int code = postJson("/api/chat", payload, resp, 45000);

@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import raw from "@/data/seed.json";
 import type { IngredientInput, IngredientPatch, RecipeInput } from "./schemas";
 import { buildSeed } from "./seed";
-import type { Ingredient, MovementSource, MovementType, Recipe, ScaleReading, Unit } from "./types";
+import type { ChatEntry, ChatSource, Ingredient, MovementSource, MovementType, Recipe, ScaleReading, Unit } from "./types";
 
 /**
  * Acceso a datos. Con SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY usa Supabase;
@@ -31,6 +31,10 @@ export interface Store {
   }): Promise<Ingredient>;
   addReading(deviceId: string, grams: number): Promise<ScaleReading>;
   latestReading(deviceId: string): Promise<ScaleReading | null>;
+  /** Guarda mensajes de la conversación (web y báscula). Si la tabla no existe, no hace nada. */
+  addChat(deviceId: string, entries: { role: ChatEntry["role"]; content: string; source: ChatSource }[]): Promise<void>;
+  /** Últimos mensajes, del más viejo al más nuevo. persisted=false si la tabla chat_messages no existe todavía. */
+  listChat(deviceId: string, limit?: number): Promise<{ persisted: boolean; messages: ChatEntry[] }>;
 }
 
 /** Error con status HTTP para que las rutas lo devuelvan tal cual. */
@@ -50,11 +54,11 @@ function nextStock(current: number, type: MovementType, quantity: number) {
 
 // ---------- memoria ----------
 
-type Mem = { ingredients: Ingredient[]; recipes: Recipe[]; readings: ScaleReading[] };
+type Mem = { ingredients: Ingredient[]; recipes: Recipe[]; readings: ScaleReading[]; chat: (ChatEntry & { deviceId: string })[] };
 const g = globalThis as unknown as { __miseMem?: Mem };
 
 function mem(): Mem {
-  g.__miseMem ??= { ...buildSeed(raw), readings: [] };
+  g.__miseMem ??= { ...buildSeed(raw), readings: [], chat: [] };
   return g.__miseMem;
 }
 
@@ -126,7 +130,22 @@ const memoryStore: Store = {
   async latestReading(deviceId) {
     return mem().readings.filter((r) => r.deviceId === deviceId).at(-1) ?? null;
   },
+  async addChat(deviceId, entries) {
+    const list = mem().chat;
+    for (const e of entries) list.push({ ...e, deviceId, id: crypto.randomUUID(), at: new Date().toISOString() });
+    if (list.length > 500) list.splice(0, list.length - 500);
+  },
+  async listChat(deviceId, limit = 50) {
+    const messages = mem()
+      .chat.filter((m) => m.deviceId === deviceId)
+      .slice(-limit)
+      .map(({ deviceId: _d, ...m }) => (void _d, m));
+    return { persisted: true, messages };
+  },
 };
+
+/** La tabla chat_messages todavía no existe (falta correr supabase/chat_messages.sql). */
+const missingTable = (error: { code?: string }) => error.code === "42P01" || error.code === "PGRST205";
 
 // ---------- supabase ----------
 
@@ -334,6 +353,32 @@ function supabaseStore(db: SupabaseClient): Store {
         .maybeSingle();
       if (error) fail(error, "la lectura");
       return data ? { deviceId, grams: Number(data.grams), at: data.created_at } : null;
+    },
+    async addChat(deviceId, entries) {
+      if (!entries.length) return;
+      const { error } = await db
+        .from("chat_messages")
+        .insert(entries.map((e) => ({ device_id: deviceId, role: e.role, content: e.content, source: e.source })));
+      if (error && !missingTable(error)) fail(error, "el mensaje");
+    },
+    async listChat(deviceId, limit = 50) {
+      const { data, error } = await db
+        .from("chat_messages")
+        .select("id, role, content, source, created_at")
+        .eq("device_id", deviceId)
+        .order("id", { ascending: false })
+        .limit(limit);
+      if (error) {
+        if (missingTable(error)) return { persisted: false, messages: [] };
+        fail(error, "el chat");
+      }
+      const rows = data as { id: number; role: ChatEntry["role"]; content: string; source: ChatSource; created_at: string }[];
+      return {
+        persisted: true,
+        messages: rows
+          .reverse()
+          .map((r) => ({ id: String(r.id), role: r.role, content: r.content, source: r.source, at: r.created_at })),
+      };
     },
   };
   return store;
