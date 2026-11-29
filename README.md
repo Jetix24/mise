@@ -92,6 +92,8 @@ curl $BASE/api/state
 
 ESP32 con módulo HX711 y celdas de carga. Cada que el peso cambia más de 2 g y se estabiliza, manda `POST /api/scale`. La pantalla de ojitos, la bocina y el micrófono viven por ahora en la app web.
 
+**Báscula con voz** (`firmware/mise-voz`): ESP32-S3 con HX711, OLED, micrófono y bocina. Además del peso, escucha "oye Mis", le pregunta a la SI por `POST /api/chat` y contesta en voz alta. Pines y cómo compilar en su [README](firmware/mise-voz/README.md).
+
 ## A futuro
 
 Conectar Mise por MCP a sistemas de gestión o punto de venta, usando las mismas herramientas de `src/lib/tools.ts`.
