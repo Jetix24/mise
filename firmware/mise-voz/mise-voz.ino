@@ -57,7 +57,8 @@ const float VOICE_GAIN = 0.8;
 // ---------- Plataforma de Pablo (Mise) ----------
 const char* API_BASE = "https://mise-iota-amber.vercel.app";
 const char* DEVICE_ID = "demo";          // el mismo que usa la pantalla de la app
-const float SEND_CHANGE_G = 2.0;         // manda el peso si cambió al menos esto
+const float SEND_CHANGE_G = 5.0;         // manda el peso si cambió al menos esto (con menos, la SI
+                                         // ve el número bailar y se pone a explicarlo)
 const unsigned long HEARTBEAT_MS = 20000; // y cada 20 s aunque no cambie, para que la app la vea conectada
 const unsigned long HISTORY_RESET_MS = 180000;  // 3 min sin hablar = conversación nueva
 const int MAX_HISTORY = 10;
@@ -301,9 +302,12 @@ int postJson(const char* path, const String& payload, String& response, int time
   return code;
 }
 
+// Manda gramos enteros: para la cocina sobra, y la SI no ve decimales que cambian solos
 bool sendWeight(float g) {
+  g = round(g);
+  if (fabs(g) < 1) g = 0;
   char body[96];
-  snprintf(body, sizeof(body), "{\"deviceId\":\"%s\",\"grams\":%.1f}", DEVICE_ID, fabs(g) < 0.5 ? 0.0 : g);
+  snprintf(body, sizeof(body), "{\"deviceId\":\"%s\",\"grams\":%.0f}", DEVICE_ID, g);
   String resp;
   int code = postJson("/api/scale", body, resp, 5000);
   lastSendAt = millis();
@@ -324,7 +328,8 @@ void addHistory(const char* role, const String& text) {
 // Le pregunta a la SI de Mise (Claude con las herramientas de recetas, inventario y báscula)
 String askPlatform(const String& question) {
   if (millis() - lastChatAt > HISTORY_RESET_MS) histCount = 0;
-  sendWeight(grams);  // que leer_bascula tenga el peso de este momento
+  // Que leer_bascula tenga el peso de este momento, pero sin cambiarlo por 1–2 g de deriva
+  if (fabs(grams - lastSentGrams) >= SEND_CHANGE_G) sendWeight(grams);
   addHistory("user", question);
   JsonDocument req;
   JsonArray msgs = req["messages"].to<JsonArray>();
@@ -550,9 +555,10 @@ void scaleStep() {
   // Manda el peso a la plataforma: cuando se asienta en un valor nuevo, o el latido.
   // Solo sin voz en curso, porque el POST tarda y el micrófono se quedaría sin leer.
   if (vstate == IDLE && stable &&
-      ((fabs(grams - lastSentGrams) >= SEND_CHANGE_G && millis() - lastSendAt > 1000) ||
-       millis() - lastSendAt > HEARTBEAT_MS)) {
+      fabs(grams - lastSentGrams) >= SEND_CHANGE_G && millis() - lastSendAt > 1000) {
     sendWeight(grams);
+  } else if (vstate == IDLE && millis() - lastSendAt > HEARTBEAT_MS && lastSentGrams > -9000) {
+    sendWeight(lastSentGrams);  // latido: repite el último valor, no la lectura que se mueve poquito
   }
 
   static unsigned long lastDraw = 0;
