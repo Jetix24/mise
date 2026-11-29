@@ -349,14 +349,40 @@ export function getStore(): Store {
   return cached;
 }
 
-/** Busca por id o por nombre, sin acentos ni mayúsculas. */
+const STOP = new Set(["de", "del", "la", "el", "los", "las", "con", "y", "a", "al", "en"]);
+const normName = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+/** "brownies" ≈ "brownie", "galletas" ≈ "galleta", "pasteles" ≈ "pastel". */
+const stem = (w: string) => (w.length > 3 ? w.replace(/s$/, "").replace(/e$/, "") : w);
+const tokens = (s: string) =>
+  normName(s)
+    .split(/[^a-z0-9ñ]+/)
+    .filter((w) => w && !STOP.has(w))
+    .map(stem);
+
+/** Busca por id o por nombre, sin acentos ni mayúsculas y tolerando plurales. */
 export function findByName<T extends { id: string; name: string }>(items: T[], query: string): T | undefined {
-  const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
-  const q = norm(query);
-  return (
-    items.find((i) => i.id === query || norm(i.name) === q) ??
-    items.find((i) => norm(i.name).includes(q) || q.includes(norm(i.name)))
-  );
+  const q = normName(query);
+  const direct =
+    items.find((i) => i.id === query || normName(i.name) === q) ??
+    items.find((i) => normName(i.name).includes(q));
+  if (direct) return direct;
+
+  // Por palabras: el que comparta más palabras con la búsqueda (en los dos sentidos).
+  const qt = tokens(query);
+  if (!qt.length) return undefined;
+  let best: T | undefined;
+  let bestScore = 0;
+  for (const i of items) {
+    const nt = new Set(tokens(i.name));
+    const hit = qt.filter((w) => nt.has(w)).length;
+    if (!hit) continue;
+    const score = hit / qt.length + hit / Math.max(nt.size, 1);
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  return bestScore >= 1 ? best : undefined;
 }
 
 /** Convierte un error en respuesta HTTP. */
